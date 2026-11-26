@@ -6,6 +6,13 @@ compiler versions it builds with.
 
 ## Unreleased
 
+- Permission units: `d.unit(key, label, actions)` declares `<unit>.<action>`
+  permissions (`invoices.refund`), kept in order with labels for a role editor's
+  grid (`units`, `findUnit`, `PermissionUnit.toMap()`).
+- Role assignments take wildcards (`"leads.*"`, `"*.view"`, `"*"`);
+  `expand(names)` resolves them to the declared permissions.
+- `module:make` writes a unit with view, create, update and delete.
+
 ## 0.1.0 (2026-11-26)
 
 - An app split into modules, like nwidart/laravel-modules: `modules/<Name>/`

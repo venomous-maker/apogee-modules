@@ -65,6 +65,39 @@ namespace apogee {
         }
     }
 
+    // A permission unit: one thing the app guards ("leads", "invoices") and the
+    // actions it allows on it. Its permissions are "<unit>.<action>"
+    // ("leads.view", "invoices.refund"); role editors show units as a grid.
+    class PermissionUnit {
+        public key: string
+        public label: string
+        public description: string = ""
+        public actions: Array<string>
+        // Where it sits in the role editor ("CRM", "Billing").
+        public groupName: string = ""
+        public module: string = ""
+        constructor(key: string, label: string, actions: Array<string>) { self.key = key; self.label = label; self.actions = actions; }
+        fn describe(d: string) -> PermissionUnit { self.description = d; return self; }
+        fn group(g: string) -> PermissionUnit { self.groupName = g; return self; }
+        fn permission(action: string) -> string { return self.key + "." + action; }
+        fn permissions() -> Array<string> {
+            let out = new Array<string>();
+            for (a in self.actions) { out.push(self.permission(a)); }
+            return out;
+        }
+        fn toMap() -> HashMap<string, any> {
+            let acts = new Array<any>();
+            for (a in self.actions) { acts.push({"action": a as any, "permission": self.permission(a), "label": PermissionUnit.actionLabel(a)} as any); }
+            return {"key": self.key as any, "label": self.label, "description": self.description, "group": self.groupName,
+                    "module": self.module, "actions": acts as any};
+        }
+        // "view" -> "View", "all_units" -> "All units"
+        static fn actionLabel(action: string) -> string {
+            let t = Str.replace(Str.replace(action, "_", " "), "-", " ");
+            return t == "" ? t : Str.upper(t[..1]) + t[1..];
+        }
+    }
+
     class ModuleDeclarations {
         // The module declaring now (set while each module's declare() runs).
         public module: string = ""
@@ -74,6 +107,8 @@ namespace apogee {
         public permissionGroups: HashMap<string, Array<string>> = new HashMap<string, Array<string>>()
         // role -> permissions it is given
         public roleAssignments: HashMap<string, Array<string>> = new HashMap<string, Array<string>>()
+        // units in declaration order
+        public units: Array<PermissionUnit> = new Array<PermissionUnit>()
         public menus: Array<MenuItem> = new Array<MenuItem>()
         public settings: Array<SettingDefinition> = new Array<SettingDefinition>()
         private settingIndex: HashMap<string, int> = new HashMap<string, int>()
@@ -90,11 +125,44 @@ namespace apogee {
                 g.push(n);
             }
         }
-        // Gives `role` these permissions when permissions are synced.
+        // A unit and its actions: permissions "<key>.<action>".
+        fn unit(key: string, label: string, actions: Array<string>) -> PermissionUnit {
+            let u = new PermissionUnit(key, label, actions);
+            u.module = self.module;
+            self.units.push(u);
+            self.permissions(key, u.permissions());
+            return u;
+        }
+        fn findUnit(key: string) -> PermissionUnit {
+            for (u in self.units) { if (u.key == key) { return u; } }
+            return null;
+        }
+        // Gives `role` these permissions when permissions are synced; "leads.*"
+        // means every action of a unit, "*.view" one action of every unit.
         fn role(role: string, names: Array<string>) {
             if (!self.roleAssignments.containsKey(role)) { self.roleAssignments.put(role, new Array<string>()); }
             let r = self.roleAssignments[role];
             for (n in names) { if (!r.contains(n)) { r.push(n); } }
+        }
+        // `names` with wildcards ("leads.*", "*.view", "*") replaced by the declared permissions they match.
+        fn expand(names: Array<string>) -> Array<string> {
+            let out = new Array<string>();
+            for (n in names) {
+                if (!Str.contains(n, "*")) { if (!out.contains(n)) { out.push(n); } continue; }
+                for (p in self.permissionModules.keys()) {
+                    if (ModuleDeclarations.matches(n, p) && !out.contains(p)) { out.push(p); }
+                }
+            }
+            return out;
+        }
+        // "leads.*" ~ "leads.view", "*.view" ~ "leads.view", "*" ~ anything.
+        static fn matches(pattern: string, name: string) -> bool {
+            if (pattern == "*" || pattern == name) { return true; }
+            let star = Str.indexOf(pattern, "*");
+            if (star < 0) { return false; }
+            let head = pattern[..star];
+            let tail = pattern[star + 1..];
+            return Str.length(name) >= Str.length(head) + Str.length(tail) && Str.startsWith(name, head) && Str.endsWith(name, tail);
         }
         fn menu(item: MenuItem) {
             item.module = self.module;

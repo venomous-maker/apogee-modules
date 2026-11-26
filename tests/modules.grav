@@ -50,14 +50,14 @@ test "modules are found and ordered: what a module requires comes first" {
     freshBase()
     let names = new Array<string>()
     for (m in Modules.all()) { names.push(m.name()) }
-    assertEq(Str.join(names, ","), "Audit,Core,Crm")
+    assertEq(Str.join(names, ","), "Audit,Billing,Core,Crm")
     assertEq(Modules.find("crm").manifest().description, "Leads and pipelines")
     assertEq(Modules.find("Crm").alias(), "crm")
 }
 
 test "the statuses file switches modules, and a module whose requirement is off is off" {
     let base = freshBase()
-    assertEq(Modules.enabled().size(), 3)
+    assertEq(Modules.enabled().size(), 4)
     Modules.disable("Core")
     assert(!Modules.isEnabled("Core"))
     assert(!Modules.isEnabled("Crm"))                               // it requires Core
@@ -66,13 +66,13 @@ test "the statuses file switches modules, and a module whose requirement is off 
     assertEq(saved.getBool("Core", true), false)
     assertEq(saved.getBool("Crm", false), true)
     Modules.enable("Core")
-    assertEq(Modules.enabled().size(), 3)
+    assertEq(Modules.enabled().size(), 4)
 }
 
 test "declarations are collected from the enabled modules only" {
     freshBase()
     let d = Modules.declarations()
-    assertEq(d.allPermissions().size(), 4)                          // "view settings" is Core's
+    assertEq(d.allPermissions().size(), 10)                         // "view settings" is Core's
     assertEq(d.permissionModules["view settings"], "Core")
     assertEq(d.roleAssignments["sales"][0], "view leads")
     assertEq(d.findSetting("app_name").defaultValue, "Doitrix")
@@ -110,4 +110,32 @@ test "module:make writes the module's folder and the index of modules" {
     assert(Str.contains(new File(base + "/modules/LoanProduct/module.grav").read(), "class LoanProductModule extends ApogeeModule"))
     assertEq(new File(base + "/modules/all.grav").read(), "// all.grav — every module (module:make keeps this list).\nimport \"LoanProduct/module.grav\"\n")
     assertEq(ModuleMaker.studly("loan-product"), "LoanProduct")
+}
+
+class BillingModule extends ApogeeModule {
+    constructor() {}
+    fn name() -> string { return "Billing" }
+    fn declare(d: ModuleDeclarations) {
+        d.unit("invoices", "Invoices", ["view", "create", "send", "refund"]).group("Billing").describe("Bills to clients")
+        d.unit("payments", "Payments", ["view", "record"]).group("Billing")
+        d.role("accountant", ["invoices.*", "payments.view"])
+        d.role("auditor", ["*.view"])
+    }
+}
+
+test "units declare unit.action permissions, and role wildcards expand to them" {
+    freshBase()
+    let d = Modules.declarations()
+    let u = d.findUnit("invoices")
+    assertEq(u.module, "Billing")
+    assertEq(Str.join(u.permissions(), ","), "invoices.view,invoices.create,invoices.send,invoices.refund")
+    assert(d.hasPermission("payments.record"))
+    assertEq(d.permissionModules["invoices.refund"], "Billing")
+    let acc = d.expand(d.roleAssignments["accountant"])
+    assertEq(acc.size(), 5)
+    assert(acc.contains("invoices.refund") && acc.contains("payments.view") && !acc.contains("payments.record"))
+    let aud = d.expand(d.roleAssignments["auditor"])
+    assert(aud.contains("invoices.view") && aud.contains("payments.view") && !aud.contains("view leads"))
+    assertEq(((u.toMap()["actions"] as Array<any>)[0] as HashMap<string, any>)["label"], "View")
+    assert(ModuleDeclarations.matches("*", "x.y"))
 }

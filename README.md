@@ -32,9 +32,9 @@ class CrmModule extends ApogeeModule {
     fn migrations() -> Array<any> { return [new CreateLeadsTable() as any] }
     fn seeders() -> Array<any> { return [new PipelineSeeder() as any] }
     fn declare(d: ModuleDeclarations) {
-        d.permissions("leads", ["view leads", "create leads", "update leads"])
-        d.role("sales", ["view leads", "create leads"])
-        d.menu(new MenuItem("Leads", "/crm/leads").icon("users").permission("view leads").group("CRM").order(50))
+        d.unit("leads", "Leads", ["view", "create", "update", "assign", "convert"]).group("CRM")   // leads.view, leads.create, …
+        d.role("sales", ["leads.*", "contacts.view"])                 // wildcards: "leads.*", "*.view", "*"
+        d.menu(new MenuItem("Leads", "/crm/leads").icon("users").permission("leads.view").group("CRM").order(50))
         d.setting(new SettingDefinition("crm_lead_prefix", "Lead number prefix").under("CRM").defaultTo("LD"))
         d.add("dashboard.widgets", new LeadsByStageWidget())   // any named list the app reads
     }
@@ -54,11 +54,21 @@ migrations to `migrate`. Seeders are the app's to run:
 | `register(app)` / `boot(app)` | bindings, then listeners, schedules, middleware |
 | `apiRoutes(r)` / `webRoutes(r)` | routes under `modules.api_prefix` (`api`) / with the `web` group |
 | `migrations()` / `seeders()` / `commands()` | grav-orbit and apogee-console objects |
-| `declare(d)` | permissions, role assignments, menu items, settings, named lists |
+| `declare(d)` | permission units, role assignments, menu items, settings, named lists |
+
+### Permission units
+
+A unit is one thing the app guards and the actions it allows: `d.unit("invoices",
+"Invoices", ["view", "create", "send", "refund"])` declares `invoices.view`,
+`invoices.create`, `invoices.send` and `invoices.refund`. `units` keeps them in
+order with labels (`PermissionUnit.toMap()`), so a role editor can draw a grid of
+units by actions. Role assignments take wildcards, which `expand(names)` turns
+into the declared permissions they match. `d.permissions(group, names)` still
+declares plain names.
 
 `Modules.declarations()` (also bound in the container as `ModuleDeclarations`)
 holds what the enabled modules declared: `allPermissions()`,
-`roleAssignments`, `menuFor(can)`, `settings`, `findSetting(key)`,
+`units`, `findUnit(key)`, `roleAssignments`, `expand(names)`, `menuFor(can)`, `settings`, `findSetting(key)`,
 `categories()`, `items(list)`.
 
 ## Commands

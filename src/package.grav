@@ -103,7 +103,7 @@ namespace apogee {
             let d = Modules.declarations();
             let rows = new Array<Array<string>>();
             for ((g, ps) in d.permissionGroups) { for (p in ps) { rows.push([d.permissionModules[p], g, p]); } }
-            self.output.table(["Module", "Group", "Permission"], rows);
+            self.output.table(["Module", "Unit", "Permission"], rows);
             return 0;
         }
     }
@@ -172,7 +172,7 @@ namespace apogee {
                    "        fn apiRoutes(r: Router) { " + lower + "Routes(r); }\n" +
                    "        fn migrations() -> Array<any> { return " + lower + "Migrations(); }\n" +
                    "        fn declare(d: ModuleDeclarations) {\n" +
-                   "            d.permissions(\"" + lower + "\", [\"view " + lower + "\", \"manage " + lower + "\"]);\n" +
+                   "            d.unit(\"" + lower + "\", \"" + name + "\", [\"view\", \"create\", \"update\", \"delete\"]);\n" +
                    "        }\n    }\n}\n";
         }
         static fn routesStub(name: string, lower: string) -> string {
