@@ -1,0 +1,189 @@
+// package.grav — how apogee-modules connects itself to an app (apogee-package):
+// the enabled modules are registered and booted, their routes mounted, their
+// migrations run by `migrate`, and the module:* commands added.
+import "std"
+import "apogee-config"
+import "apogee-package"
+import "apogee-routing"
+import "apogee-console"
+import "module.grav"
+import "registry.grav"
+
+namespace apogee {
+
+    class ModulesPackage extends ApogeePackage {
+        constructor() {}
+        fn name() -> string { return "modules"; }
+        fn defaults() -> HashMap<string, any> {
+            let out: HashMap<string, any> = {"modules.path": Env.get("MODULES_PATH", "modules") as any,
+                                             "modules.statuses": Env.get("MODULES_STATUSES", "modules_statuses.json"),
+                                             "modules.api_prefix": Env.get("MODULES_API_PREFIX", "api")};
+            for (m in Modules.enabled()) { for ((k, v) in m.defaults()) { out.put(k, v); } }
+            return out;
+        }
+        fn migrations() -> Array<any> { return Modules.migrations(); }
+        fn commands() -> Array<any> {
+            let out: Array<any> = [new ModuleListCommand() as any, new ModuleEnableCommand(), new ModuleDisableCommand(),
+                                   new ModuleMakeCommand(), new ModulePermissionsCommand()];
+            out.addAll(Modules.commands());
+            return out;
+        }
+        fn register(app: PackageContext) {
+            app.container.instance::<ModuleDeclarations>(Modules.declarations());
+            for (m in Modules.enabled()) { m.register(app); }
+        }
+        fn boot(app: PackageContext) {
+            let mods = Modules.enabled();
+            for (m in mods) { m.boot(app); }
+            let r = app.make::<Router>();
+            let prefix = Config.getString("modules.api_prefix", "api");
+            for (m in mods) {
+                let mod = m;
+                r.middleware(["web"]).group(fn(g: Router) { mod.webRoutes(g); });
+                r.prefix(prefix).name("api.").middleware(["api"]).group(fn(g: Router) { mod.apiRoutes(g); });
+            }
+        }
+    }
+
+    // module:list — every module, on or off, in boot order.
+    class ModuleListCommand extends ConsoleCommand {
+        constructor() {}
+        fn signature() -> string { return "module:list"; }
+        fn description() -> string { return "List the app's modules and whether each is on"; }
+        fn handle() -> int {
+            let rows = new Array<Array<string>>();
+            for (m in Modules.all()) {
+                rows.push([m.name(), Modules.isEnabled(m.name()) ? "on" : "off", str(m.priority()), Str.join(m.requires(), ", "), m.manifest().description]);
+            }
+            self.output.table(["Module", "Status", "Priority", "Requires", "Description"], rows);
+            return 0;
+        }
+    }
+
+    // module:enable Crm Messaging
+    class ModuleEnableCommand extends ConsoleCommand {
+        constructor() {}
+        fn signature() -> string { return "module:enable {names* : The modules}"; }
+        fn description() -> string { return "Switch modules on"; }
+        fn handle() -> int { return ModuleStatus.change(self, self.argumentList("names"), true); }
+    }
+
+    // module:disable Crm
+    class ModuleDisableCommand extends ConsoleCommand {
+        constructor() {}
+        fn signature() -> string { return "module:disable {names* : The modules}"; }
+        fn description() -> string { return "Switch modules off"; }
+        fn handle() -> int { return ModuleStatus.change(self, self.argumentList("names"), false); }
+    }
+
+    class ModuleStatus {
+        static fn change(c: ConsoleCommand, names: Array<string>, on: bool) -> int {
+            let code = 0;
+            for (n in names) {
+                let m = Modules.find(n);
+                if (m == null) { c.output.error("No module named " + n + "."); code = 1; continue; }
+                Modules.setStatus(m.name(), on);
+                c.output.info("Module " + m.name() + (on ? " enabled." : " disabled."));
+                if (on) {
+                    for (r in m.requires()) {
+                        if (!Modules.isEnabled(r)) { c.output.line("  it requires " + r + ", which is off", "comment"); }
+                    }
+                }
+            }
+            return code;
+        }
+    }
+
+    // module:permissions — what every enabled module declares, by group.
+    class ModulePermissionsCommand extends ConsoleCommand {
+        constructor() {}
+        fn signature() -> string { return "module:permissions"; }
+        fn description() -> string { return "List the permissions the enabled modules declare"; }
+        fn handle() -> int {
+            let d = Modules.declarations();
+            let rows = new Array<Array<string>>();
+            for ((g, ps) in d.permissionGroups) { for (p in ps) { rows.push([d.permissionModules[p], g, p]); } }
+            self.output.table(["Module", "Group", "Permission"], rows);
+            return 0;
+        }
+    }
+
+    // module:make Loan [--requires=Core] — a new module's folder, and modules/all.grav importing it.
+    class ModuleMakeCommand extends ConsoleCommand {
+        constructor() {}
+        fn signature() -> string { return "module:make {name : The module, StudlyCase} {--requires= : Modules it needs, comma separated} {--force}"; }
+        fn description() -> string { return "Create a module"; }
+        fn handle() -> int {
+            let name = ModuleMaker.studly(self.argument("name"));
+            if (name == "") { self.output.error("Name the module."); return 1; }
+            let made = ModuleMaker.make(Modules.modulesPath(), name, PackageContext.list(self.option("requires")), self.flag("force"));
+            if (!made) { self.output.error("modules/" + name + " exists (use --force to write it again)."); return 1; }
+            Modules.reset();
+            let s = Modules.statuses();
+            s.put(name, true);
+            Modules.writeStatuses(s);
+            self.output.info("Module " + name + " created in modules/" + name + ".");
+            self.output.line("Rebuild the app: modules/all.grav now imports it.");
+            return 0;
+        }
+    }
+
+    class ModuleMaker {
+        // "loan-product" -> "LoanProduct"
+        static fn studly(s: string) -> string {
+            let out = "";
+            for (w in Str.split(Str.replace(Str.replace(Str.trim(s), "-", " "), "_", " "), " ")) {
+                if (w != "") { out = out + Str.upper(w[..1]) + w[1..]; }
+            }
+            return out;
+        }
+        // Writes modules/<name>/ (module.json, module.grav, routes, migrations) and refreshes modules/all.grav.
+        static fn make(root: string, name: string, requires: Array<string>, force: bool) -> bool {
+            let dir = root + "/" + name;
+            if (Dir.exists(dir) && !force) { return false; }
+            for (d in [dir, dir + "/app", dir + "/database", dir + "/routes"]) { if (!Dir.exists(d)) { Dir.create(d); } }
+            let lower = Str.lower(name);
+            let m = new ModuleManifest();
+            m.name = name; m.alias = lower; m.description = name + " module"; m.requires = requires;
+            new File(dir + "/module.json").write(m.toJson());
+            new File(dir + "/module.grav").write(ModuleMaker.moduleStub(name, lower));
+            new File(dir + "/routes/api.grav").write(ModuleMaker.routesStub(name, lower));
+            new File(dir + "/database/migrations.grav").write(ModuleMaker.migrationsStub(name, lower));
+            ModuleMaker.writeIndex(root);
+            return true;
+        }
+        // modules/all.grav: an import of every modules/*/module.grav, so the app compiles them in.
+        static fn writeIndex(root: string) {
+            let names = new Array<string>();
+            for (e in Dir.list(root)) {
+                if (new File(root + "/" + e + "/module.grav").exists()) { names.push(e); }
+            }
+            names.sortBy(fn(a: string, b: string) -> int { return Str.compare(a, b); });
+            let sb = new StringBuilder();
+            sb.append("// all.grav — every module (module:make keeps this list).\n");
+            for (n in names) { sb.append("import \"" + n + "/module.grav\"\n"); }
+            new File(root + "/all.grav").write(sb.toString());
+        }
+        static fn moduleStub(name: string, lower: string) -> string {
+            return "// module.grav — the " + name + " module.\nimport \"std\"\nimport \"apogee-framework\"\nimport \"apogee-modules\"\n" +
+                   "import \"routes/api.grav\"\nimport \"database/migrations.grav\"\n\nnamespace app {\n\n" +
+                   "    class " + name + "Module extends ApogeeModule {\n        constructor() {}\n" +
+                   "        fn name() -> string { return \"" + name + "\"; }\n" +
+                   "        fn apiRoutes(r: Router) { " + lower + "Routes(r); }\n" +
+                   "        fn migrations() -> Array<any> { return " + lower + "Migrations(); }\n" +
+                   "        fn declare(d: ModuleDeclarations) {\n" +
+                   "            d.permissions(\"" + lower + "\", [\"view " + lower + "\", \"manage " + lower + "\"]);\n" +
+                   "        }\n    }\n}\n";
+        }
+        static fn routesStub(name: string, lower: string) -> string {
+            return "// api.grav — the " + name + " module's API (under /api).\nimport \"std\"\nimport \"apogee-framework\"\n\nnamespace app {\n\n" +
+                   "    fn " + lower + "Routes(r: Router) {\n" +
+                   "        r.get(\"/v1/" + lower + "\", fn(req: Request) -> Response { return Response.json({\"module\": \"" + name + "\"}); });\n" +
+                   "    }\n}\n";
+        }
+        static fn migrationsStub(name: string, lower: string) -> string {
+            return "// migrations.grav — the " + name + " module's tables.\nimport \"std\"\nimport \"apogee-framework\"\n\nnamespace app {\n\n" +
+                   "    fn " + lower + "Migrations() -> Array<any> { return new Array<any>(); }\n}\n";
+        }
+    }
+}

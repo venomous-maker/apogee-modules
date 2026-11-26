@@ -1,0 +1,28 @@
+# Changelog
+
+Every release of apogee-modules, newest first. Each is a `vX.Y.Z` tag with a GitHub
+release carrying its section; the `grav` line in `grav.toml` says which
+compiler versions it builds with.
+
+## Unreleased
+
+## 0.1.0 (2026-11-26)
+
+- An app split into modules, like nwidart/laravel-modules: `modules/<Name>/`
+  with a `module.json` manifest (description, priority, requires) and one class
+  extending `ApogeeModule` (defaults, register, boot, API and web routes,
+  migrations, seeders, commands).
+- `modules_statuses.json` switches modules on and off without a rebuild; a
+  module whose requirement is off is off too. Boot order follows `requires`,
+  then `priority`, then the name.
+- `ModuleDeclarations`: permissions (by group, with role assignments), menu
+  items, setting definitions (masked, public, select options), and named lists
+  of anything else, from the enabled modules only.
+- `ModulesPackage` connects itself to an apogee-framework app; commands
+  `module:list`, `module:enable`, `module:disable`, `module:make` (writes the
+  folder and keeps `modules/all.grav` importing every module),
+  `module:permissions`.
+
+### Dependencies
+
+- Uses apogee-config 0.2.0, apogee-http 0.3.0, apogee-routing 0.3.0, apogee-console 0.2.2, apogee-package 0.1.0 (from their GitHub tags).

@@ -1,0 +1,144 @@
+// registry.grav — what modules declare for the rest of the app: permissions
+// (and which roles get them), menu items, settings, and named lists of
+// anything else (dashboard widgets, message templates, audiences, …), each
+// tagged with the module that declared it.
+import "std"
+
+namespace apogee {
+
+    // A sidebar entry. Built fluently: new MenuItem("Leads", "/crm/leads").icon("users").permission("view leads")
+    class MenuItem {
+        public label: string
+        public to: string
+        public iconName: string = ""
+        // Any one of these lets a user see it (none: everyone signed in).
+        public permissions: Array<string> = new Array<string>()
+        public groupName: string = ""
+        public subgroupName: string = ""
+        public orderValue: long = 100
+        public module: string = ""
+        constructor(label: string, to: string) { self.label = label; self.to = to; }
+        fn icon(name: string) -> MenuItem { self.iconName = name; return self; }
+        fn permission(p: string) -> MenuItem { self.permissions.push(p); return self; }
+        fn anyOf(ps: Array<string>) -> MenuItem { self.permissions.addAll(ps); return self; }
+        fn group(g: string, sub: string = "") -> MenuItem { self.groupName = g; self.subgroupName = sub; return self; }
+        fn order(o: long) -> MenuItem { self.orderValue = o; return self; }
+        fn toMap() -> HashMap<string, any> {
+            return {"label": self.label as any, "to": self.to, "icon": self.iconName, "permission": self.permissions as any,
+                    "group": self.groupName, "subgroup": self.subgroupName, "order": self.orderValue, "module": self.module};
+        }
+    }
+
+    // A setting a module owns: shown on the settings screen, read with the app's settings store.
+    class SettingDefinition {
+        public key: string
+        public name: string
+        public category: string = "General"
+        public subcategory: string = ""
+        // text, textarea, number, boolean, select, password, email, url, color, image
+        public kind: string = "text"
+        // Encrypted at rest and never sent back in clear (only whether it is set).
+        public masked: bool = false
+        public defaultValue: string = ""
+        public validation: string = "nullable"
+        public description: string = ""
+        // For select: value -> label.
+        public options: HashMap<string, string> = new HashMap<string, string>()
+        // Safe for the public (branding): returned without signing in.
+        public isPublic: bool = false
+        public module: string = ""
+        constructor(key: string, name: string) { self.key = key; self.name = name; }
+        fn under(c: string, sub: string = "") -> SettingDefinition { self.category = c; self.subcategory = sub; return self; }
+        fn typed(k: string) -> SettingDefinition { self.kind = k; return self; }
+        fn secret() -> SettingDefinition { self.masked = true; self.kind = "password"; return self; }
+        fn defaultTo(v: string) -> SettingDefinition { self.defaultValue = v; return self; }
+        fn rules(r: string) -> SettingDefinition { self.validation = r; return self; }
+        fn describe(d: string) -> SettingDefinition { self.description = d; return self; }
+        fn option(value: string, label: string) -> SettingDefinition { self.options.put(value, label); self.kind = "select"; return self; }
+        fn publicly() -> SettingDefinition { self.isPublic = true; return self; }
+        fn toMap() -> HashMap<string, any> {
+            let opts = new Array<any>();
+            for ((v, l) in self.options) { opts.push({"value": v, "label": l} as any); }
+            return {"key": self.key as any, "name": self.name, "category": self.category, "subcategory": self.subcategory,
+                    "type": self.kind, "masked": self.masked, "default": self.defaultValue, "validation": self.validation,
+                    "description": self.description, "options": opts as any, "public": self.isPublic, "module": self.module};
+        }
+    }
+
+    class ModuleDeclarations {
+        // The module declaring now (set while each module's declare() runs).
+        public module: string = ""
+        // permission -> module
+        public permissionModules: HashMap<string, string> = new HashMap<string, string>()
+        // group ("leads") -> permissions, in declaration order
+        public permissionGroups: HashMap<string, Array<string>> = new HashMap<string, Array<string>>()
+        // role -> permissions it is given
+        public roleAssignments: HashMap<string, Array<string>> = new HashMap<string, Array<string>>()
+        public menus: Array<MenuItem> = new Array<MenuItem>()
+        public settings: Array<SettingDefinition> = new Array<SettingDefinition>()
+        private settingIndex: HashMap<string, int> = new HashMap<string, int>()
+        // registry name -> items
+        private lists: HashMap<string, Array<any>> = new HashMap<string, Array<any>>()
+        constructor() {}
+
+        fn permissions(group: string, names: Array<string>) {
+            if (!self.permissionGroups.containsKey(group)) { self.permissionGroups.put(group, new Array<string>()); }
+            let g = self.permissionGroups[group];
+            for (n in names) {
+                if (self.permissionModules.containsKey(n)) { continue; }
+                self.permissionModules.put(n, self.module);
+                g.push(n);
+            }
+        }
+        // Gives `role` these permissions when permissions are synced.
+        fn role(role: string, names: Array<string>) {
+            if (!self.roleAssignments.containsKey(role)) { self.roleAssignments.put(role, new Array<string>()); }
+            let r = self.roleAssignments[role];
+            for (n in names) { if (!r.contains(n)) { r.push(n); } }
+        }
+        fn menu(item: MenuItem) {
+            item.module = self.module;
+            self.menus.push(item);
+        }
+        // A key two modules declare is a mistake worth stopping on.
+        fn setting(def: SettingDefinition) {
+            if (self.settingIndex.containsKey(def.key)) { throw new StateError("setting " + def.key + " is declared twice"); }
+            def.module = self.module;
+            self.settingIndex.put(def.key, self.settings.size());
+            self.settings.push(def);
+        }
+        // Adds an item to a named list ("dashboard.widgets", "sms.templates", …).
+        fn add(list: string, item: any) {
+            if (!self.lists.containsKey(list)) { self.lists.put(list, new Array<any>()); }
+            self.lists[list].push(item);
+        }
+
+        fn allPermissions() -> Array<string> { return self.permissionModules.keys(); }
+        fn hasPermission(name: string) -> bool { return self.permissionModules.containsKey(name); }
+        fn items(list: string) -> Array<any> { return self.lists.getOr(list, new Array<any>()); }
+        fn findSetting(key: string) -> SettingDefinition {
+            let i = self.settingIndex.getOr(key, -1);
+            return i < 0 ? null : self.settings[i];
+        }
+        fn settingsIn(category: string) -> Array<SettingDefinition> {
+            let out = new Array<SettingDefinition>();
+            for (s in self.settings) { if (s.category == category) { out.push(s); } }
+            return out;
+        }
+        fn categories() -> Array<string> {
+            let out = new Array<string>();
+            for (s in self.settings) { if (!out.contains(s.category)) { out.push(s.category); } }
+            return out;
+        }
+        // The menu a user sees: items whose permissions they hold any of, by order.
+        fn menuFor(can: fn(string) -> bool) -> Array<MenuItem> {
+            let out = new Array<MenuItem>();
+            for (m in self.menus) {
+                if (m.permissions.isEmpty()) { out.push(m); continue; }
+                for (p in m.permissions) { if (can(p)) { out.push(m); break; } }
+            }
+            out.sortBy(fn(a: MenuItem, b: MenuItem) -> int { return a.orderValue == b.orderValue ? Str.compare(a.label, b.label) : (a.orderValue < b.orderValue ? -1 : 1); });
+            return out;
+        }
+    }
+}

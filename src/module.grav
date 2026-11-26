@@ -1,0 +1,257 @@
+// module.grav — an app split into modules, like nwidart/laravel-modules.
+// Each module lives in modules/<Name>/ with a module.json manifest and one
+// class extending ApogeeModule; modules_statuses.json switches modules on and
+// off without a rebuild (a switched-off module's routes, migrations, seeders,
+// commands and declarations are left out).
+//
+//   class CrmModule extends ApogeeModule {
+//       constructor() {}
+//       fn name() -> string { return "Crm" }
+//       fn apiRoutes(r: Router) { r.get::<LeadController>("/v1/crm/leads", "index") }
+//       fn migrations() -> Array<any> { return [new CreateLeadsTable() as any] }
+//       fn declare(d: ModuleDeclarations) {
+//           d.permissions("leads", ["view leads", "create leads"])
+//           d.menu(new MenuItem("Leads", "/crm/leads").icon("users").permission("view leads"))
+//       }
+//   }
+//
+// Modules are compiled into the program, so the app imports them (module:make
+// keeps modules/all.grav listing every module.grav); status decides which run.
+import "std"
+import "apogee-config"
+import "apogee-routing"
+import "apogee-package"
+import "registry.grav"
+
+namespace apogee {
+
+    // modules/<Name>/module.json
+    class ModuleManifest {
+        public name: string = ""
+        public alias: string = ""
+        public description: string = ""
+        public version: string = "0.1.0"
+        // Lower boots first (after requires).
+        public priority: long = 0
+        // Modules (by name) this one needs: they boot first, and it is off while one of them is.
+        public requires: Array<string> = new Array<string>()
+        public keywords: Array<string> = new Array<string>()
+        constructor() {}
+
+        static fn read(path: string) -> ModuleManifest {
+            let m = new ModuleManifest();
+            let f = new File(path);
+            if (!f.exists()) { return m; }
+            let j = Json.parse(f.read());
+            m.name = j.getString("name", "");
+            m.alias = j.getString("alias", "");
+            m.description = j.getString("description", "");
+            m.version = j.getString("version", "0.1.0");
+            m.priority = j.getLong("priority", 0);
+            if (j.has("requires") && j["requires"].isArray()) { for (r in j["requires"].asArray()) { m.requires.push(r.asString()); } }
+            if (j.has("keywords") && j["keywords"].isArray()) { for (k in j["keywords"].asArray()) { m.keywords.push(k.asString()); } }
+            return m;
+        }
+
+        fn toJson() -> string {
+            let j = Json.object();
+            j.set("name", self.name); j.set("alias", self.alias); j.set("description", self.description);
+            j.set("version", self.version); j.set("priority", self.priority);
+            j.set("requires", Json.strings(self.requires)); j.set("keywords", Json.strings(self.keywords));
+            return j.pretty(4) + "\n";
+        }
+    }
+
+    @AppModule abstract class ApogeeModule {
+        private cachedManifest: ModuleManifest = null
+
+        // The module's folder name ("Crm").
+        abstract fn name() -> string
+        // Its lowercase name ("crm"): settings live under "modules.<alias>".
+        fn alias() -> string {
+            let a = self.manifest().alias;
+            return a != "" ? a : Str.lower(self.name());
+        }
+        // A path inside the module's folder.
+        fn path(rel: string = "") -> string {
+            let base = Modules.modulesPath() + "/" + self.name();
+            return rel == "" ? base : base + "/" + rel;
+        }
+        fn manifest() -> ModuleManifest {
+            if (self.cachedManifest == null) { self.cachedManifest = ModuleManifest.read(self.path("module.json")); }
+            return self.cachedManifest;
+        }
+        fn requires() -> Array<string> { return self.manifest().requires; }
+        fn priority() -> long { return self.manifest().priority; }
+
+        // Settings the app's configuration leaves out (path -> value).
+        fn defaults() -> HashMap<string, any> { return new HashMap<string, any>(); }
+        // Bindings only.
+        fn register(app: PackageContext) {}
+        // After every module registered: listeners, schedules, middleware.
+        fn boot(app: PackageContext) {}
+        // Routes under the API prefix (the "api" middleware group).
+        fn apiRoutes(r: Router) {}
+        // Routes with the "web" middleware group (session, CSRF).
+        fn webRoutes(r: Router) {}
+        // grav-orbit Migrations, run by `migrate`.
+        fn migrations() -> Array<any> { return new Array<any>(); }
+        // grav-orbit Seeders, run by `db:seed`.
+        fn seeders() -> Array<any> { return new Array<any>(); }
+        // apogee-console ConsoleCommands.
+        fn commands() -> Array<any> { return new Array<any>(); }
+        // What the module offers the rest of the app: permissions, menus, settings, anything else.
+        fn declare(d: ModuleDeclarations) {}
+    }
+
+    class Modules {
+        // The app's folder (apogee-package sets it before modules are read).
+        static fn basePath() -> string { return Packages.basePath; }
+        static fn modulesPath() -> string { return Packages.path(Config.getString("modules.path", "modules")); }
+        static fn statusesPath() -> string { return Packages.path(Config.getString("modules.statuses", "modules_statuses.json")); }
+
+        private static found: Array<ApogeeModule> = null
+        private static declared: ModuleDeclarations = null
+
+        // Every module in the program, ordered: requires first, then priority, then name.
+        static fn all() -> Array<ApogeeModule> {
+            if (Modules.found == null) {
+                let list = new Array<ApogeeModule>();
+                for (cls in ClassInfo.all(reflect(ApogeeModule))) {
+                    if (cls.canCreate()) { list.push(cls.create() as ApogeeModule); }
+                }
+                Modules.found = Modules.ordered(list);
+            }
+            return Modules.found;
+        }
+        // Forget what was read (tests; after module:enable in a running process).
+        static fn reset() {
+            Modules.found = null;
+            Modules.declared = null;
+        }
+
+        static fn find(name: string) -> ApogeeModule {
+            let want = Str.lower(name);
+            for (m in Modules.all()) { if (Str.lower(m.name()) == want || m.alias() == want) { return m; } }
+            return null;
+        }
+        static fn has(name: string) -> bool { return Modules.find(name) != null; }
+
+        // name -> on/off, from modules_statuses.json (a module missing from it is on).
+        static fn statuses() -> HashMap<string, bool> {
+            let out = new HashMap<string, bool>();
+            let f = new File(Modules.statusesPath());
+            if (!f.exists()) { return out; }
+            let j = Json.tryParse(f.read());
+            if (j == null || !j.isObject()) { return out; }
+            for (k in j.keys()) { out.put(k, j[k].isBool() ? j[k].asBool() : true); }
+            return out;
+        }
+        // On in the statuses file, and every module it requires is on too.
+        static fn isEnabled(name: string) -> bool {
+            let s = Modules.statuses();
+            return Modules.enabledIn(name, s, new HashSet<string>());
+        }
+        private static fn enabledIn(name: string, s: HashMap<string, bool>, seen: HashSet<string>) -> bool {
+            let m = Modules.find(name);
+            if (m == null) { return false; }
+            if (!s.getOr(m.name(), true)) { return false; }
+            if (seen.contains(m.name())) { return true; }
+            seen.add(m.name());
+            for (r in m.requires()) { if (!Modules.enabledIn(r, s, seen)) { return false; } }
+            return true;
+        }
+        static fn enabled() -> Array<ApogeeModule> {
+            let s = Modules.statuses();
+            let out = new Array<ApogeeModule>();
+            for (m in Modules.all()) { if (Modules.enabledIn(m.name(), s, new HashSet<string>())) { out.push(m); } }
+            return out;
+        }
+        static fn disabled() -> Array<ApogeeModule> {
+            let out = new Array<ApogeeModule>();
+            for (m in Modules.all()) { if (!Modules.isEnabled(m.name())) { out.push(m); } }
+            return out;
+        }
+
+        static fn enable(name: string) { Modules.setStatus(name, true); }
+        static fn disable(name: string) { Modules.setStatus(name, false); }
+        // Writes the module's status, keeping every other one (and adding the ones missing).
+        static fn setStatus(name: string, on: bool) {
+            let m = Modules.find(name);
+            if (m == null) { throw new ValueError("no module named " + name); }
+            let s = Modules.statuses();
+            for (x in Modules.all()) { if (!s.containsKey(x.name())) { s.put(x.name(), true); } }
+            s.put(m.name(), on);
+            Modules.writeStatuses(s);
+            Modules.declared = null;
+        }
+        static fn writeStatuses(s: HashMap<string, bool>) {
+            let j = Json.object();
+            let names = s.keys();
+            names.sortBy(fn(a: string, b: string) -> int { return Str.compare(a, b); });
+            // modules in boot order first, then names no longer compiled in
+            for (m in Modules.all()) { if (s.containsKey(m.name())) { j.set(m.name(), s[m.name()]); } }
+            for (n in names) { if (!j.has(n)) { j.set(n, s[n]); } }
+            new File(Modules.statusesPath()).write(j.pretty(4) + "\n");
+        }
+
+        // The enabled modules' migrations, seeders and commands, in boot order.
+        static fn migrations() -> Array<any> {
+            let out = new Array<any>();
+            for (m in Modules.enabled()) { out.addAll(m.migrations()); }
+            return out;
+        }
+        static fn seeders() -> Array<any> {
+            let out = new Array<any>();
+            for (m in Modules.enabled()) { out.addAll(m.seeders()); }
+            return out;
+        }
+        static fn commands() -> Array<any> {
+            let out = new Array<any>();
+            for (m in Modules.enabled()) { out.addAll(m.commands()); }
+            return out;
+        }
+        // What the enabled modules declare (read once).
+        static fn declarations() -> ModuleDeclarations {
+            if (Modules.declared == null) {
+                let d = new ModuleDeclarations();
+                for (m in Modules.enabled()) {
+                    d.module = m.name();
+                    m.declare(d);
+                }
+                d.module = "";
+                Modules.declared = d;
+            }
+            return Modules.declared;
+        }
+
+        // `list` with each module after the ones it requires; otherwise by priority, then name.
+        static fn ordered(list: Array<ApogeeModule>) -> Array<ApogeeModule> {
+            list.sortBy(fn(a: ApogeeModule, b: ApogeeModule) -> int {
+                if (a.priority() != b.priority()) { return a.priority() < b.priority() ? -1 : 1; }
+                return Str.compare(a.name(), b.name());
+            });
+            let byName = new HashMap<string, ApogeeModule>();
+            for (m in list) { byName.put(m.name(), m); }
+            let out = new Array<ApogeeModule>();
+            let done = new HashSet<string>();
+            let visiting = new HashSet<string>();
+            for (m in list) { Modules.visit(m, byName, done, visiting, out); }
+            return out;
+        }
+        private static fn visit(m: ApogeeModule, byName: HashMap<string, ApogeeModule>, done: HashSet<string>,
+                                visiting: HashSet<string>, out: Array<ApogeeModule>) {
+            let n = m.name();
+            if (done.contains(n)) { return; }
+            if (visiting.contains(n)) { throw new StateError("modules require each other: " + n); }
+            visiting.add(n);
+            for (r in m.requires()) {
+                let d = byName.getOr(r, null);
+                if (d != null) { Modules.visit(d, byName, done, visiting, out); }
+            }
+            visiting.remove(n);
+            done.add(n);
+            out.push(m);
+        }
+    }
+}

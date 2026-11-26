@@ -1,0 +1,5 @@
+// apogee-modules: an app split into modules (modules/<Name>/), each one
+// switched on or off in modules_statuses.json, like nwidart/laravel-modules.
+import "module.grav"
+import "registry.grav"
+import "package.grav"

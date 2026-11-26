@@ -1,0 +1,113 @@
+// Modules found, ordered by requires and priority, switched on and off by
+// modules_statuses.json, their declarations collected, and module:make writing
+// a module's folder.
+import "std"
+import "apogee-container"
+import "apogee-package"
+import "apogee-routing"
+import "apogee-http"
+import "../src/all.grav"
+use apogee.*
+
+class CoreModule extends ApogeeModule {
+    constructor() {}
+    fn name() -> string { return "Core" }
+    fn declare(d: ModuleDeclarations) {
+        d.permissions("settings", ["view settings", "update settings"])
+        d.setting(new SettingDefinition("app_name", "Organisation name").under("Branding").defaultTo("Doitrix").publicly())
+        d.menu(new MenuItem("Settings", "/settings").permission("view settings").order(90))
+    }
+    fn apiRoutes(r: Router) { r.get("/v1/ping", fn(req: Request) -> Response { return Response.text("pong") }) }
+}
+class CrmModule extends ApogeeModule {
+    constructor() {}
+    fn name() -> string { return "Crm" }
+    fn declare(d: ModuleDeclarations) {
+        d.permissions("leads", ["view leads", "create leads", "view settings"])
+        d.role("sales", ["view leads"])
+        d.menu(new MenuItem("Leads", "/crm/leads").icon("users").permission("view leads").order(10))
+        d.add("dashboard.widgets", "leads-by-stage")
+    }
+}
+class AuditModule extends ApogeeModule {
+    constructor() {}
+    fn name() -> string { return "Audit" }
+}
+
+fn freshBase() -> string {
+    let base = Dir.temp() + "/apogee_modules_" + str(Process.pid())
+    if (!Dir.exists(base)) { Dir.create(base) }
+    if (!Dir.exists(base + "/modules")) { Dir.create(base + "/modules") }
+    if (!Dir.exists(base + "/modules/Crm")) { Dir.create(base + "/modules/Crm") }
+    new File(base + "/modules/Crm/module.json").write("{\"name\": \"Crm\", \"description\": \"Leads and pipelines\", \"requires\": [\"Core\"]}")
+    new File(base + "/modules_statuses.json").delete()
+    Packages.basePath = base
+    Modules.reset()
+    return base
+}
+
+test "modules are found and ordered: what a module requires comes first" {
+    freshBase()
+    let names = new Array<string>()
+    for (m in Modules.all()) { names.push(m.name()) }
+    assertEq(Str.join(names, ","), "Audit,Core,Crm")
+    assertEq(Modules.find("crm").manifest().description, "Leads and pipelines")
+    assertEq(Modules.find("Crm").alias(), "crm")
+}
+
+test "the statuses file switches modules, and a module whose requirement is off is off" {
+    let base = freshBase()
+    assertEq(Modules.enabled().size(), 3)
+    Modules.disable("Core")
+    assert(!Modules.isEnabled("Core"))
+    assert(!Modules.isEnabled("Crm"))                               // it requires Core
+    assert(Modules.isEnabled("Audit"))
+    let saved = Json.parse(new File(base + "/modules_statuses.json").read())
+    assertEq(saved.getBool("Core", true), false)
+    assertEq(saved.getBool("Crm", false), true)
+    Modules.enable("Core")
+    assertEq(Modules.enabled().size(), 3)
+}
+
+test "declarations are collected from the enabled modules only" {
+    freshBase()
+    let d = Modules.declarations()
+    assertEq(d.allPermissions().size(), 4)                          // "view settings" is Core's
+    assertEq(d.permissionModules["view settings"], "Core")
+    assertEq(d.roleAssignments["sales"][0], "view leads")
+    assertEq(d.findSetting("app_name").defaultValue, "Doitrix")
+    assertEq(d.items("dashboard.widgets").size(), 1)
+    let menu = d.menuFor(fn(p: string) -> bool { return p == "view leads" })
+    assertEq(menu.size(), 1)
+    assertEq(menu[0].module, "Crm")
+    Modules.disable("Crm")
+    assertEq(Modules.declarations().items("dashboard.widgets").size(), 0)
+    Modules.enable("Crm")
+}
+
+test "the package mounts the enabled modules' routes under the API prefix" {
+    freshBase()
+    let c = new Container()
+    let r = new Router(c)
+    c.instance::<Router>(r)
+    r.middlewareGroup("web", new Array<string>())
+    r.middlewareGroup("api", new Array<string>())
+    let p = new ModulesPackage()
+    p.register(new PackageContext(c, "testing", "k"))
+    p.boot(new PackageContext(c, "testing", "k"))
+    let res = r.dispatch(Request.make("GET", "/api/v1/ping"))
+    assertEq(res.body(), "pong")
+    assertEq(p.commands().size(), 5)
+}
+
+test "module:make writes the module's folder and the index of modules" {
+    let base = freshBase()
+    assert(ModuleMaker.make(base + "/modules", "LoanProduct", ["Core"], false))
+    assert(!ModuleMaker.make(base + "/modules", "LoanProduct", ["Core"], false))
+    let m = ModuleManifest.read(base + "/modules/LoanProduct/module.json")
+    assertEq(m.alias, "loanproduct")
+    assertEq(m.requires[0], "Core")
+    assert(Str.contains(new File(base + "/modules/LoanProduct/module.grav").read(), "class LoanProductModule extends ApogeeModule"))
+    assertEq(new File(base + "/modules/all.grav").read(), "// all.grav — every module (module:make keeps this list).\nimport \"LoanProduct/module.grav\"\n")
+    assertEq(ModuleMaker.studly("loan-product"), "LoanProduct")
+}
