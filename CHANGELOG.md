@@ -6,8 +6,6 @@ compiler versions it builds with.
 
 ## Unreleased
 
-## 0.1.0 (2026-11-26)
-
 - An app split into modules, like nwidart/laravel-modules: `modules/<Name>/`
   with a `module.json` manifest (description, priority, requires) and one class
   extending `ApogeeModule` (defaults, register, boot, API and web routes,
