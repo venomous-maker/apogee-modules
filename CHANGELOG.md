@@ -6,6 +6,8 @@ compiler versions it builds with.
 
 ## Unreleased
 
+## 0.2.0 (2026-11-26)
+
 - Permission units: `d.unit(key, label, actions)` declares `<unit>.<action>`
   permissions (`invoices.refund`), kept in order with labels for a role editor's
   grid (`units`, `findUnit`, `PermissionUnit.toMap()`).
