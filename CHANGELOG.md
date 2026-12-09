@@ -6,8 +6,9 @@ compiler versions it builds with.
 
 ## Unreleased
 
-- Needs grav 1.15.0 or later: with 1.14, the standard library's `Pool` and
-  `Locale` hid names of the packages' own.
+- Needs grav 1.15.1 or later: with 1.14, the standard library's `Pool` and
+  `Locale` hid names of the packages' own, and with 1.15.0 a dependency's
+  named import (grav-cache's `RateLimiter`) outranked the tests' own.
 - The library imports what it uses from other packages by name
   (`import { A, B } from "pkg"`), so a name a dependency adds in a later
   release cannot change what this package means (`grav lint`'s

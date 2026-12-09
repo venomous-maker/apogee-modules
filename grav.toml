@@ -1,6 +1,6 @@
 name = "apogee-modules"
 lib = "src/all.grav"
-grav = ">=1.15.0"
+grav = ">=1.15.1"
 paths = ["src"]
 
 [dependencies]
