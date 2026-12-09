@@ -18,9 +18,9 @@
 // Modules are compiled into the program, so the app imports them (module:make
 // keeps modules/all.grav listing every module.grav); status decides which run.
 import "std"
-import "apogee-config"
-import "apogee-routing"
-import "apogee-package"
+import { Config } from "apogee-config"
+import { Router } from "apogee-routing"
+import { PackageContext, Packages } from "apogee-package"
 import "registry.grav"
 
 namespace apogee {

@@ -2,10 +2,10 @@
 // the enabled modules are registered and booted, their routes mounted, their
 // migrations run by `migrate`, and the module:* commands added.
 import "std"
-import "apogee-config"
-import "apogee-package"
-import "apogee-routing"
-import "apogee-console"
+import { Config, Env } from "apogee-config"
+import { ApogeePackage, PackageContext } from "apogee-package"
+import { Router } from "apogee-routing"
+import { ConsoleCommand } from "apogee-console"
 import "module.grav"
 import "registry.grav"
 
