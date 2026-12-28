@@ -172,7 +172,7 @@ namespace apogee {
                    "        fn apiRoutes(r: Router) { " + lower + "Routes(r); }\n" +
                    "        fn migrations() -> Array<any> { return " + lower + "Migrations(); }\n" +
                    "        fn declare(d: ModuleDeclarations) {\n" +
-                   "            d.unit(\"" + lower + "\", \"" + name + "\", [\"view\", \"create\", \"update\", \"delete\"]);\n" +
+                   "            d.unit(\"" + lower + "\", \"" + name + "\", \"view\", \"create\", \"update\", \"delete\");\n" +
                    "        }\n    }\n}\n";
         }
         static fn routesStub(name: string, lower: string) -> string {

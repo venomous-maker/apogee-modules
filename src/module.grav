@@ -10,7 +10,7 @@
 //       fn apiRoutes(r: Router) { r.get::<LeadController>("/v1/crm/leads", "index") }
 //       fn migrations() -> Array<any> { return [new CreateLeadsTable() as any] }
 //       fn declare(d: ModuleDeclarations) {
-//           d.permissions("leads", ["view leads", "create leads"])
+//           d.permissions("leads", "view leads", "create leads")
 //           d.menu(new MenuItem("Leads", "/crm/leads").icon("users").permission("view leads"))
 //       }
 //   }

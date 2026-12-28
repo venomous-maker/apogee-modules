@@ -13,7 +13,7 @@ class CoreModule extends ApogeeModule {
     constructor() {}
     fn name() -> string { return "Core" }
     fn declare(d: ModuleDeclarations) {
-        d.permissions("settings", ["view settings", "update settings"])
+        d.permissions("settings", "view settings", "update settings")
         d.setting(new SettingDefinition("app_name", "Organisation name").under("Branding").defaultTo("Doitrix").publicly())
         d.menu(new MenuItem("Settings", "/settings").permission("view settings").order(90))
     }
@@ -117,9 +117,9 @@ class BillingModule extends ApogeeModule {
     fn name() -> string { return "Billing" }
     fn declare(d: ModuleDeclarations) {
         d.unit("invoices", "Invoices", ["view", "create", "send", "refund"]).group("Billing").describe("Bills to clients")
-        d.unit("payments", "Payments", ["view", "record"]).group("Billing")
+        d.unit("payments", "Payments", "view", "record").group("Billing")
         d.role("accountant", ["invoices.*", "payments.view"])
-        d.role("auditor", ["*.view"])
+        d.role("auditor", "*.view")
     }
 }
 
