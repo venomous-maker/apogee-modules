@@ -20,6 +20,7 @@ namespace apogee {
         constructor(label: string, to: string) { self.label = label; self.to = to; }
         fn icon(name: string) -> MenuItem { self.iconName = name; return self; }
         fn permission(p: string) -> MenuItem { self.permissions.push(p); return self; }
+        fn anyOf(...ps: string) -> MenuItem { for (p in ps) { self.permissions.push(p); } return self; }
         fn anyOf(ps: Array<string>) -> MenuItem { self.permissions.addAll(ps); return self; }
         fn group(g: string, sub: string = "") -> MenuItem { self.groupName = g; self.subgroupName = sub; return self; }
         fn order(o: long) -> MenuItem { self.orderValue = o; return self; }
@@ -99,6 +100,8 @@ namespace apogee {
     }
 
     class ModuleDeclarations {
+        // (a variadic parameter is only lent: the names in an array)
+        private static fn nameList(...names: string) -> Array<string> { let out = new Array<string>(); for (n in names) { out.push(n); } return out; }
         // The module declaring now (set while each module's declare() runs).
         public module: string = ""
         // permission -> module
@@ -116,6 +119,8 @@ namespace apogee {
         private lists: HashMap<string, Array<any>> = new HashMap<string, Array<any>>()
         constructor() {}
 
+        // The names written out, or an array of them.
+        fn permissions(group: string, ...names: string) { self.permissions(group, ModuleDeclarations.nameList(...names)); }
         fn permissions(group: string, names: Array<string>) {
             if (!self.permissionGroups.containsKey(group)) { self.permissionGroups.put(group, new Array<string>()); }
             let g = self.permissionGroups[group];
@@ -126,6 +131,7 @@ namespace apogee {
             }
         }
         // A unit and its actions: permissions "<key>.<action>".
+        fn unit(key: string, label: string, ...actions: string) -> PermissionUnit { return self.unit(key, label, ModuleDeclarations.nameList(...actions)); }
         fn unit(key: string, label: string, actions: Array<string>) -> PermissionUnit {
             let u = new PermissionUnit(key, label, actions);
             u.module = self.module;
@@ -139,6 +145,7 @@ namespace apogee {
         }
         // Gives `role` these permissions when permissions are synced; "leads.*"
         // means every action of a unit, "*.view" one action of every unit.
+        fn role(role: string, ...names: string) { self.role(role, ModuleDeclarations.nameList(...names)); }
         fn role(role: string, names: Array<string>) {
             if (!self.roleAssignments.containsKey(role)) { self.roleAssignments.put(role, new Array<string>()); }
             let r = self.roleAssignments[role];
